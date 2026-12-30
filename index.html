@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>8볼 알까기</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#1b1b1b;color:#fff;font-family:Arial,"Malgun Gothic",sans-serif;min-height:100vh;display:flex;align-items:center;flex-direction:column}
+#score{font-size:30px;margin:16px 0 56px}
+#wrap{width:min(1030px,96vw)}
+canvas{display:block;width:100%;height:auto;touch-action:none}
+#help{margin:20px 12px;color:#ccc;text-align:center;font-size:14px;line-height:1.8}
+button{margin-top:7px;padding:8px 16px;border:1px solid #777;border-radius:7px;background:#333;color:white;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="score">점수: 0</div>
+<div id="wrap"><canvas id="game" width="1030" height="520"></canvas></div>
+<div id="help">← → 조준 · Space 발사 · R 다시 시작<br>모든 공이 멈춘 뒤 다시 발사할 수 있어.<br><button id="reset" type="button">다시 시작</button></div>
+<script>
+(() => {
+"use strict";
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+const scoreNode=document.getElementById("score");
+const W=1030,H=520;
+const felt={l:14,t:14,r:1016,b:506};
+const pocketR=31, ballR=14;
+const pockets=[{x:28,y:28},{x:515,y:28},{x:1002,y:28},{x:28,y:492},{x:515,y:492},{x:1002,y:492}];
+const colors=["#f0d000","#174bdc","#e52328","#74188f","#ef9913","#18833c","#a71920","#111111","#e8cf00","#174bdc","#e52328","#7c1b91","#e99a13","#18833c","#a71920"];
+let balls=[],score=0,angle=0,rolling=false,lastTime=0,raf=0;
+function ball(x,y,n){return {x,y,vx:0,vy:0,n,color:n?colors[n-1]:"#f5f5f5",r:ballR,alive:true};}
+function reset(){
+ balls=[ball(265,260,0)];
+ const sx=735,cy=260,dx=28.2,dy=28.2;let n=1;
+ for(let col=0;col<5;col++)for(let row=0;row<=col;row++)balls.push(ball(sx+col*dx,cy+(row-col/2)*dy,n++));
+ score=0;angle=0;rolling=false;lastTime=0;scoreNode.textContent="점수: 0";draw();
+}
+function drawBall(b){
+ if(!b.alive)return;
+ ctx.save();ctx.translate(b.x,b.y);ctx.shadowColor="rgba(0,0,0,.6)";ctx.shadowBlur=4;ctx.shadowOffsetX=2;ctx.shadowOffsetY=3;
+ const g=ctx.createRadialGradient(-5,-6,1,0,0,b.r);
+ if(b.n===0){g.addColorStop(0,"#fff");g.addColorStop(.5,"#eee");g.addColorStop(1,"#777");}
+ else{g.addColorStop(0,"#fff");g.addColorStop(.2,b.color);g.addColorStop(.78,b.color);g.addColorStop(1,"#080808");}
+ ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,b.r,0,Math.PI*2);ctx.fill();ctx.shadowColor="transparent";
+ if(b.n>=9){ctx.save();ctx.beginPath();ctx.arc(0,0,b.r-.5,0,Math.PI*2);ctx.clip();ctx.fillStyle="#fff";ctx.fillRect(-b.r,-5.5,b.r*2,11);ctx.restore();}
+ if(b.n!==0){ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(0,0,7.1,0,Math.PI*2);ctx.fill();ctx.fillStyle="#111";ctx.font="bold 8.5px Arial";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(b.n,0,.3);}
+ ctx.restore();
+}
+function draw(){
+ ctx.clearRect(0,0,W,H);ctx.fillStyle="#5b4038";ctx.beginPath();ctx.roundRect(0,0,W,H,12);ctx.fill();
+ ctx.fillStyle="#287d31";ctx.fillRect(felt.l,felt.t,felt.r-felt.l,felt.b-felt.t);
+ ctx.fillStyle="#080a09";for(const p of pockets){ctx.beginPath();ctx.arc(p.x,p.y,pocketR,0,Math.PI*2);ctx.fill();}
+ const cue=balls[0];
+ if(cue&&cue.alive&&!rolling){ctx.save();ctx.setLineDash([6,7]);ctx.strokeStyle="rgba(225,225,225,.65)";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(cue.x,cue.y);ctx.lineTo(cue.x+Math.cos(angle)*310,cue.y+Math.sin(angle)*310);ctx.stroke();ctx.restore();}
+ for(const b of balls)drawBall(b);
+}
+function inPocket(b){for(const p of pockets)if(Math.hypot(b.x-p.x,b.y-p.y)<pocketR-4)return true;return false;}
+function pocketBall(b){
+ if(!b.alive)return;b.alive=false;b.vx=0;b.vy=0;
+ if(b.n===0){b.x=265;b.y=260;b.alive=true;}else{score+=10;scoreNode.textContent="점수: "+score;}
+}
+function cushion(b){
+ const nearCorner=(x,y)=>Math.hypot(b.x-x,b.y-y)<pocketR+ballR+5;
+ const nearTopMid=Math.abs(b.x-515)<pocketR+ballR+5;
+ const topGap=nearCorner(28,28)||nearTopMid||nearCorner(1002,28);
+ const bottomGap=nearCorner(28,492)||nearTopMid||nearCorner(1002,492);
+ const leftGap=nearCorner(28,28)||nearCorner(28,492),rightGap=nearCorner(1002,28)||nearCorner(1002,492);
+ const L=felt.l+b.r,R=felt.r-b.r,T=felt.t+b.r,B=felt.b-b.r;
+ if(b.x<L&&!leftGap){b.x=L;if(b.vx<0)b.vx=-b.vx*.91;}
+ if(b.x>R&&!rightGap){b.x=R;if(b.vx>0)b.vx=-b.vx*.91;}
+ if(b.y<T&&!topGap){b.y=T;if(b.vy<0)b.vy=-b.vy*.91;}
+ if(b.y>B&&!bottomGap){b.y=B;if(b.vy>0)b.vy=-b.vy*.91;}
+}
+function collide(a,b){
+ if(!a.alive||!b.alive)return;let dx=b.x-a.x,dy=b.y-a.y;const min=a.r+b.r,dist2=dx*dx+dy*dy;if(dist2>=min*min)return;
+ let d=Math.sqrt(dist2);if(d<1e-8){dx=min;dy=0;d=min;}const nx=dx/d,ny=dy/d,overlap=min-d;
+ a.x-=nx*(overlap*.5+.01);a.y-=ny*(overlap*.5+.01);b.x+=nx*(overlap*.5+.01);b.y+=ny*(overlap*.5+.01);
+ const rel=(b.vx-a.vx)*nx+(b.vy-a.vy)*ny;if(rel<0){const impulse=-(1+0.96)*rel/2;a.vx-=impulse*nx;a.vy-=impulse*ny;b.vx+=impulse*nx;b.vy+=impulse*ny;}
+}
+function stopped(){return balls.every(b=>!b.alive||Math.hypot(b.vx,b.vy)<.055);}
+function simulate(dt){
+ if(!rolling)return;const frameScale=Math.min(dt/16.6667,2);
+ const maxSpeed=balls.reduce((m,b)=>b.alive?Math.max(m,Math.hypot(b.vx,b.vy)):m,0);
+ const steps=Math.max(1,Math.min(12,Math.ceil(maxSpeed*frameScale/5))),h=frameScale/steps;
+ for(let s=0;s<steps;s++){
+  for(const b of balls){if(!b.alive)continue;b.x+=b.vx*h;b.y+=b.vy*h;if(inPocket(b)){pocketBall(b);continue;}cushion(b);}
+  for(let pass=0;pass<3;pass++)for(let i=0;i<balls.length;i++)for(let j=i+1;j<balls.length;j++)collide(balls[i],balls[j]);
+ }
+ const friction=Math.pow(.987,frameScale);
+ for(const b of balls){if(!b.alive)continue;b.vx*=friction;b.vy*=friction;if(Math.abs(b.vx)<.025)b.vx=0;if(Math.abs(b.vy)<.025)b.vy=0;}
+ if(stopped()){for(const b of balls)if(b.alive){b.vx=0;b.vy=0;}rolling=false;}
+}
+function loop(now){const dt=lastTime?Math.min(now-lastTime,33.34):16.67;lastTime=now;simulate(dt);draw();raf=requestAnimationFrame(loop);}
+function shoot(){if(rolling)return;const cue=balls[0];if(!cue||!cue.alive)return;cue.vx=Math.cos(angle)*10.2;cue.vy=Math.sin(angle)*10.2;rolling=true;}
+document.addEventListener("keydown",e=>{if(e.code==="ArrowLeft"){angle-=.045;e.preventDefault();}else if(e.code==="ArrowRight"){angle+=.045;e.preventDefault();}else if(e.code==="Space"){e.preventDefault();shoot();}else if(e.key.toLowerCase()==="r"){reset();}});
+document.getElementById("reset").addEventListener("click",reset);reset();raf=requestAnimationFrame(loop);window.addEventListener("pagehide",()=>cancelAnimationFrame(raf));
+})();
+</script>
+</body>
+</html>
